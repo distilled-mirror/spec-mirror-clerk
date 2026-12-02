@@ -2846,7 +2846,7 @@
           "Users"
         ],
         "summary": "List instance users",
-        "description": "List all users for an application instance.\n\nThe `envOrInsID` parameter can be either an environment type (e.g., \"development\", \"production\")\nor an instance ID.\n\nUse the `query` parameter to filter users by searching across email addresses, phone numbers,\nusernames, web3 wallets, user IDs, first names, and last names.\n\nUse the `order_by` parameter to sort the results. Prefix with `+` for ascending or `-` for descending order.\nValid fields: `created_at`, `updated_at`, `last_sign_in_at`, `last_active_at`, `email_address`, `first_name`,\n`last_name`, `username`, `phone_number`, `web3_wallet`. Default is `-created_at` (most recent first).\n\nTo walk more than a few pages, use `pagination=cursor` rather than `offset`: a large `offset`\ngets progressively slower and eventually times out. Cursor pagination requires the\n`created_at` ordering, which is the default.\n\nRequires the `users:read` scope.\n",
+        "description": "List all users for an application instance.\n\nThe `envOrInsID` parameter can be either an environment type (e.g., \"development\", \"production\")\nor an instance ID.\n\nUse the `query` parameter to filter users by searching across email addresses, phone numbers,\nusernames, web3 wallets, user IDs, first names, and last names.\n\nUse the `order_by` parameter to sort the results. Prefix with `+` for ascending or `-` for descending order.\nValid fields: `created_at`, `updated_at`, `last_sign_in_at`, `last_active_at`, `email_address`, `first_name`,\n`last_name`, `username`, `phone_number`, `web3_wallet`. Default is `-created_at` (most recent first).\n\nTo walk more than a few pages, use `pagination=cursor` rather than `offset`: a large `offset`\ngets progressively slower and eventually times out. Cursor pagination works with any `order_by`\nand any filter, and requires user search to be enabled on the instance.\n\nRequires the `users:read` scope.\n",
         "security": [
           {
             "platform_api_access_token": []
@@ -2878,6 +2878,19 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "metadata",
+            "in": "query",
+            "description": "Returns users matching every one of the given metadata filters. Repeat it once per filter; each value\nis a JSON object with these fields:\n\n- `scope` (required): `public`, `private` or `unsafe`, the metadata to match against.\n- `key` (required): a dot-separated path into the metadata, e.g. `settings.theme`. Escape a\n  literal dot in a key as `\\.`.\n- `match` (required): `exists` matches users holding the key, whether it holds a value or nested\n  keys. `equals` matches the whole value, case-insensitively.\n- `value`: required for `equals`; not allowed for `exists`.\n- `negate`: `true` returns the users the filter does not match instead.\n\nOther fields are rejected.\n\nRequires user search to be enabled on the instance; otherwise the request is refused with a 403.\nWithout `pagination=cursor`, `offset` plus `limit` cannot exceed 1000.\n\nResults are eventually consistent. A user created, updated or deleted a short time ago may not\nyet be reflected in which users are returned, in their order, or in `total_count`. To read a\nuser right after writing it, fetch it by ID.\n",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
@@ -2916,7 +2929,7 @@
           {
             "name": "pagination",
             "in": "query",
-            "description": "How to paginate the results. `offset`, the default when omitted, pages with `limit` and\n`offset` and returns `data` and `total_count`.\n\n`cursor` pages by cursor: pass the previous response's `cursor.starting_after` back as\n`starting_after`, and stop when `cursor.has_next_page` is `false`. The response is\n`data` and `cursor`, with no `total_count`. A cursor page costs the same no matter how\nfar into the list it sits, while a large `offset` has to walk and discard every row\nbefore it, so use `cursor` to walk more than a few pages.\n",
+            "description": "How to paginate the results. `offset`, the default when omitted, pages with `limit` and\n`offset` and returns `data` and `total_count`.\n\n`cursor` pages by cursor, with any `order_by` and any filter. The response is `data` and\n`cursor`, with no `total_count`. Pass the response's `cursor.starting_after` back as\n`starting_after` for the next page, or its `cursor.ending_before` back as `ending_before`\nfor the previous one, keeping every other parameter identical. Stop when\n`cursor.has_next_page` is `false`. A cursor page costs the same no matter how far into the\nlist it sits, while a large `offset` has to walk and discard every row before it, so use\n`cursor` to walk more than a few pages.\n\nResults in this mode are eventually consistent. A user created, updated or deleted a short\ntime ago may not yet be reflected in which users are returned, in their order, or in any\ncount. To read a user right after writing it, fetch it by ID.\n\nRequires user search to be enabled on the instance; otherwise the request is refused with a 403.\n",
             "required": false,
             "schema": {
               "type": "string",
@@ -2929,10 +2942,34 @@
           {
             "name": "starting_after",
             "in": "query",
-            "description": "With `pagination=cursor`, the `cursor.starting_after` of the previous page. Returns the users that follow it.\nOmit it for the first page. Rejected with a 422 without `pagination=cursor`.\n\n**Cursor pagination requires ordering by `created_at`**: `order_by` omitted, or set to `created_at`,\n`+created_at` or `-created_at`. Any other `order_by` value is rejected with a 422, because the other\norderings sort by a value that is neither unique per user nor immutable, so a cursor over them would\nskip or repeat users.\n\nA non-zero `offset` is also rejected. Keep every other parameter identical across requests.\n",
+            "description": "With `pagination=cursor`, the `cursor.starting_after` of the previous page. Returns the users that follow it.\nOmit it for the first page. Rejected with a 422 without `pagination=cursor`.\n\nThe cursor is an opaque value, not a user ID. A user ID, or a cursor from a different `order_by`,\nis rejected with a 422, as is a non-zero `offset`.\n",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "ending_before",
+            "in": "query",
+            "description": "With `pagination=cursor`, the `cursor.ending_before` of a previous response. Returns the page\nbefore it, in the same order. Cannot be combined with `starting_after`, and a cursor from a\ndifferent `order_by` is rejected with a 422. A previous page can hold fewer than `limit` users\neven when more precede it.\n",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "remaining_count",
+            "in": "query",
+            "description": "With `pagination=cursor`, also counts the users from the start of this page onward, this page\nincluded. On the first page that is every user the request matches.\n\nA number counts up to that many. The response's `cursor` then carries one of two\nfields: `remaining_count_exact` when there are fewer users than the number given, and otherwise\n`remaining_count_at_least`, set to that number. Larger numbers make the request slower.\n\n`exact` counts them all, with no ceiling, and the `cursor` carries `remaining_count_exact`. The\ncount takes longer the more users match, and a request whose count does not finish in time is\nrejected with a 422 `users_exact_count_timed_out`; retry it with a number, or without this\nparameter.\n\nThe count is computed separately from the page and is subject to the same delay. Treat it as a\nclose estimate: it can differ slightly from the number of users that paging through the results\nreturns.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "100",
+                "1000",
+                "10000",
+                "exact"
+              ]
             }
           }
         ],
@@ -9707,11 +9744,19 @@
               "ending_before": {
                 "type": "string",
                 "nullable": true,
-                "description": "Always `null`; this list pages forward only."
+                "description": "Cursor to fetch the previous page of results. Pass it back as `ending_before` on the next request. `null` on the first page."
               },
               "has_next_page": {
                 "type": "boolean",
                 "description": "Whether more results can be fetched using the `starting_after` cursor."
+              },
+              "remaining_count_exact": {
+                "type": "integer",
+                "description": "The number of users from the start of this page onward, this page included. Present when `remaining_count` was `exact`, or was a number and there are fewer users than it."
+              },
+              "remaining_count_at_least": {
+                "type": "integer",
+                "description": "A lower bound on the number of users from the start of this page onward, this page included. Present when `remaining_count` was a number and the count stopped at it."
               }
             },
             "required": [
@@ -10310,6 +10355,14 @@
             "type": "boolean",
             "description": "Whether all new OAuth authorization-code requests must use PKCE with the S256 challenge method."
           },
+          "revoke_oauth_grants_on_session_end": {
+            "type": "boolean",
+            "description": "Whether an OAuth grant ends once the Clerk Session the user approved it from has ended (sign-out, expiry, or revocation). Clerk then refuses the grant's refresh token with invalid_grant and revokes the grant, and refuses its access tokens at the userinfo, introspection, token exchange and access token verification endpoints. A JWT access token that a resource server verifies on its own stays valid until it expires. Grants issued before this was recorded, and grants not approved from a Session, are unaffected. Cannot be enabled for an application on the legacy OAuth 2.0 provider."
+          },
+          "revoke_oauth_grants_on_password_change": {
+            "type": "boolean",
+            "description": "Whether a password change that signs the user out of other sessions also revokes the user's OAuth grants (authorization codes, refresh tokens, and opaque access tokens). JWT access tokens cannot be revoked and stay valid until they expire. Requires the new OAuth IdP; applications on the legacy OAuth 2.0 provider are not affected."
+          },
           "client_id_metadata_documents_advertised": {
             "type": "boolean",
             "description": "Whether the instance advertises and admits Client ID Metadata Document clients. Unknown CIMD clients are refused while this is false."
@@ -10333,6 +10386,8 @@
           "aud_claim_enabled",
           "aud_claim_refresh_backfill_enabled",
           "pkce_required",
+          "revoke_oauth_grants_on_session_end",
+          "revoke_oauth_grants_on_password_change",
           "client_id_metadata_documents_advertised",
           "client_id_metadata_documents_only_allow_pre_registered_clients",
           "client_id_metadata_documents_block_implicitly_allowed_clients"
@@ -10389,6 +10444,16 @@
             "type": "boolean",
             "nullable": true,
             "description": "Whether all new OAuth authorization-code requests must use PKCE with the S256 challenge method."
+          },
+          "revoke_oauth_grants_on_session_end": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Whether an OAuth grant ends once the Clerk Session the user approved it from has ended (sign-out, expiry, or revocation). Clerk then refuses the grant's refresh token with invalid_grant and revokes the grant, and refuses its access tokens at the userinfo, introspection, token exchange and access token verification endpoints. A JWT access token that a resource server verifies on its own stays valid until it expires. Grants issued before this was recorded, and grants not approved from a Session, are unaffected. Cannot be enabled for an application on the legacy OAuth 2.0 provider."
+          },
+          "revoke_oauth_grants_on_password_change": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Whether a password change that signs the user out of other sessions also revokes the user's OAuth grants (authorization codes, refresh tokens, and opaque access tokens). JWT access tokens cannot be revoked and stay valid until they expire. Requires the new OAuth IdP; applications on the legacy OAuth 2.0 provider are not affected."
           },
           "client_id_metadata_documents_advertised": {
             "type": "boolean",
