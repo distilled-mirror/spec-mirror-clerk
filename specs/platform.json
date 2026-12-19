@@ -76,6 +76,10 @@
       "description": "Operations for the OAuth authorization server an instance runs: the protected resources registered on it, including MCP servers, and its instance-wide settings."
     },
     {
+      "name": "Emails",
+      "description": "Transactional email sent from an application instance."
+    },
+    {
       "name": "Config",
       "description": "Operations for managing instance configuration. The config API provides a unified interface for reading and updating instance settings, including authentication methods, SSO connections, and other instance-level configuration options."
     }
@@ -302,6 +306,294 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/platform/applications/{applicationID}/instances/{envOrInsID}/analytics/agent_activity": {
+      "get": {
+        "operationId": "PlatformGetInstanceAgentActivity",
+        "x-speakeasy-group": "platform",
+        "x-speakeasy-name-override": "getInstanceAgentActivity",
+        "tags": [
+          "Applications"
+        ],
+        "summary": "Get instance agent activity",
+        "description": "Get the agent activity of an application instance over a date range:\n\n- `active_agents`: the number of active agents in each interval.\n- `growth`: the same agents in each interval, split into new, retained and reactivated\n  agents, with the agents that churned.\n- `top_clients`: the clients those agents used in the latest interval of the range.\n- `active_users`: the number of active users in each interval.\n\nAn agent is one client acting for one user, where the client is an OAuth client or the agent\nof an agent task. It is active on a UTC day when the instance issues it an OAuth token, a\nrefreshed one included, whose requested resource (or else its audience) contains `mcp` or\nwhose client ID is a Client ID Metadata Document URL, or when a session created by one of\nits agent tasks is activated. Token exchanges and JWT bearer grants are not counted. In each\ninterval of `growth`:\n\n- `first_active` counts new agents, whose first active day is in the interval.\n- `retained` counts agents active in the interval and in the previous one.\n- `reactivated` counts agents active in the interval, not in the previous one, and in an earlier one.\n- `active` is the sum of the three.\n- `first_active_churned`, `retained_churned` and `reactivated_churned` count, as negative\n  numbers, the agents that were new, retained or reactivated in the previous interval and are\n  not active in this one.\n\n`growth` rows have no `projected_active`, because the analytics service does not estimate\nagent counts for the interval in progress.\n\n`active` and `test_active` in `growth.data` count the same agents as `count` and `test_count` in\n`active_agents`, from the same hourly rollups, so they agree, except that `active_agents`\nstarts at the interval of the instance's first agent activity when that is inside the range,\nwhile `growth.data` has a row for every interval of the range.\n\n`active_users` counts the active users of each interval of `growth`, as the `user_activity`\nroute counts them.\n\nThe `envOrInsID` parameter can be either an environment type (e.g., \"development\", \"production\")\nor an instance ID.\n\nRequires the `applications:read` scope.\n",
+        "security": [
+          {
+            "platform_api_access_token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "applicationID",
+            "in": "path",
+            "description": "Application ID.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "envOrInsID",
+            "in": "path",
+            "description": "Environment type (e.g., \"development\", \"production\") or instance ID.\n",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day of the range (UTC), in YYYY-MM-DD format. Must not be after `end`\nor more than 366 days before it.\nWhen omitted, it is 89 days before `end`, which makes a 90-day range.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day of the range (UTC), inclusive, in YYYY-MM-DD format. Must not be after\nthe current UTC date. When omitted, it is the current UTC date.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "description": "Length of each interval of `active_agents`, `growth` and `active_users`. `top_clients`\ncovers the latest one. A week starts on Monday.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "default": "month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Agent activity retrieved successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAgentActivityResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationInvalid"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/ResourceNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          }
+        }
+      }
+    },
+    "/platform/applications/{applicationID}/instances/{envOrInsID}/analytics/user_activity": {
+      "get": {
+        "operationId": "PlatformGetInstanceUserActivity",
+        "x-speakeasy-group": "platform",
+        "x-speakeasy-name-override": "getInstanceUserActivity",
+        "tags": [
+          "Applications"
+        ],
+        "summary": "Get instance user activity",
+        "description": "Get the active users of an application instance for each interval of a date range, split into\nnew, retained and reactivated users, with the users who churned, the users who signed up and\nsigned in, and the cumulative number of sign-ups.\n\nA user is active on a UTC day when a session of theirs is created or touched, or a token is\nissued for them, that day. Activity by someone impersonating the user does not count. A new\nsession by the user always counts, but session touches and issued tokens count at most once in\n24 hours, so a `day` series can leave out a day on which the user only used an existing session.\nIn each interval of `growth`:\n\n- `first_active` counts new users, whose first active day is in the interval.\n- `retained` counts users active in the interval and in the previous one.\n- `reactivated` counts users active in the interval, not in the previous one, and in an earlier one.\n- `active` is the sum of the three.\n- `first_active_churned`, `retained_churned` and `reactivated_churned` count, as negative numbers,\n  the users who were new, retained or reactivated in the previous interval and are not active in\n  this one.\n\nTest users are users who signed in or signed up with an email address containing `+clerk_test`\nor the phone number `+15555550100`, and the fields with the `test_` prefix count them apart from\nother users. The analytics service identifies a test user from a sign-in or sign-up it records\nfor them, and it began doing so in 2026. `signups` and `signins` apply the current\nidentification to every interval, so only a test user not yet identified is in their fields\nwithout the prefix. `growth` keeps each past interval as it was last computed, so a test user is\nalso in its fields without the prefix for every interval last computed before they were\nidentified.\n\n`signups` and `signins` count the distinct users who completed a sign-up or a sign-in in each\ninterval. The first and the last `growth` row count their whole interval, while the first and the\nlast entry of `signups` and `signins` count only the days inside the range.\n\n`cumulative_signups` holds, for each interval of `signups`, the number of sign-ups the analytics\nservice has recorded for the instance through the end of the interval, so when `end` is today its\nlast entry is the current recorded total.\n\nThe `envOrInsID` parameter can be either an environment type (e.g., \"development\", \"production\")\nor an instance ID.\n\nRequires the `applications:read` scope.\n",
+        "security": [
+          {
+            "platform_api_access_token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "applicationID",
+            "in": "path",
+            "description": "Application ID.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "envOrInsID",
+            "in": "path",
+            "description": "Environment type (e.g., \"development\", \"production\") or instance ID.\n",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day of the range (UTC), in YYYY-MM-DD format. Must not be after `end`\nor more than 366 days before it.\nWhen omitted, it is 89 days before `end`, which makes a 90-day range.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day of the range (UTC), inclusive, in YYYY-MM-DD format. Must not be after\nthe current UTC date. When omitted, it is the current UTC date.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "description": "Length of each interval of `growth`, `signups`, `signins` and `cumulative_signups`. A week starts on Monday.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "default": "month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User activity retrieved successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformUserActivityResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationInvalid"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/ResourceNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          }
+        }
+      }
+    },
+    "/platform/applications/{applicationID}/instances/{envOrInsID}/analytics/organization_activity": {
+      "get": {
+        "operationId": "PlatformGetInstanceOrganizationActivity",
+        "x-speakeasy-group": "platform",
+        "x-speakeasy-name-override": "getInstanceOrganizationActivity",
+        "tags": [
+          "Applications"
+        ],
+        "summary": "Get instance organization activity",
+        "description": "Get the active organizations of an application instance for each interval of a date range,\nsplit into new, retained and reactivated organizations, with the organizations that churned,\nthe organizations created, and the cumulative number of organizations created.\n\nAn organization is active on a UTC day when it has at least two members and is used that day,\nsuch as when a session token is issued with it as the active organization or a member joins it.\nUse by a user in the 24 hours after their account was created, or by someone impersonating a\nuser, does not count. Uses of an organization count at most once in 24 hours, so a `day` series\ncan leave out a day on which the organization was used. In each interval of `growth`:\n\n- `first_active` counts new organizations, whose first active day is in the interval.\n- `retained` counts organizations active in the interval and in the previous one.\n- `reactivated` counts organizations active in the interval, not in the previous one, and in an earlier one.\n- `active` is the sum of the three.\n- `first_active_churned`, `retained_churned` and `reactivated_churned` count, as negative\n  numbers, the organizations that were new, retained or reactivated in the previous interval\n  and are not active in this one.\n\nOrganization series do not count test users separately, so in `growth` every `test_` count is 0\nand every `test_` change is null, and in `signups` every `test_count` is 0.\n\n`signups` counts the organizations created in each interval. Each entry counts its whole\ninterval, as each `growth` row does, so the first entry also counts the organizations created in\nits interval before `start`, and the last entry those created in its interval after `end`.\n\n`cumulative_signups` holds, for each interval of `signups`, the number of organization creations\nthe analytics service has recorded for the instance through the end of the interval, so when `end`\nis today its last entry is the current recorded total.\n\nThe `envOrInsID` parameter can be either an environment type (e.g., \"development\", \"production\")\nor an instance ID.\n\nRequires the `applications:read` scope.\n",
+        "security": [
+          {
+            "platform_api_access_token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "applicationID",
+            "in": "path",
+            "description": "Application ID.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "envOrInsID",
+            "in": "path",
+            "description": "Environment type (e.g., \"development\", \"production\") or instance ID.\n",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "description": "First day of the range (UTC), in YYYY-MM-DD format. Must not be after `end`\nor more than 366 days before it.\nWhen omitted, it is 89 days before `end`, which makes a 90-day range.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "description": "Last day of the range (UTC), inclusive, in YYYY-MM-DD format. Must not be after\nthe current UTC date. When omitted, it is the current UTC date.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "interval",
+            "in": "query",
+            "description": "Length of each interval of `growth`, `signups` and `cumulative_signups`. A week starts on Monday.\n",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "default": "month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Organization activity retrieved successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformOrganizationActivityResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationInvalid"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationInvalid"
+          },
+          "404": {
+            "$ref": "#/components/responses/ResourceNotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
           }
         }
       }
@@ -2960,7 +3252,7 @@
           {
             "name": "remaining_count",
             "in": "query",
-            "description": "With `pagination=cursor`, also counts the users from the start of this page onward, this page\nincluded. On the first page that is every user the request matches.\n\nA number counts up to that many. The response's `cursor` then carries one of two\nfields: `remaining_count_exact` when there are fewer users than the number given, and otherwise\n`remaining_count_at_least`, set to that number. Larger numbers make the request slower.\n\n`exact` counts them all, with no ceiling, and the `cursor` carries `remaining_count_exact`. The\ncount takes longer the more users match, and a request whose count does not finish in time is\nrejected with a 422 `users_exact_count_timed_out`; retry it with a number, or without this\nparameter.\n\nThe count is computed separately from the page and is subject to the same delay. Treat it as a\nclose estimate: it can differ slightly from the number of users that paging through the results\nreturns.\n",
+            "description": "With `pagination=cursor`, also counts the users from the start of this page onward, this page\nincluded. On the first page that is every user the request matches.\n\nA number counts up to that many. The response's `cursor` then carries one of two\nfields: `remaining_count_exact` when there are fewer users than the number given, and otherwise\n`remaining_count_at_least`, a lower bound. May return a lower count than requested. Larger\nnumbers make the request slower.\n\n`exact` counts them all, with no ceiling, and the `cursor` carries `remaining_count_exact`. The\ncount takes longer the more users match, and a request whose count does not finish in time is\nrejected with a 422 `users_exact_count_timed_out`; retry it with a number, or without this\nparameter.\n\nThe count is computed separately from the page and is subject to the same delay. Treat it as a\nclose estimate: it can differ slightly from the number of users that paging through the results\nreturns.\n",
             "required": false,
             "schema": {
               "type": "string",
@@ -6629,6 +6921,617 @@
           }
         }
       },
+      "PlatformActiveAgentsInterval": {
+        "title": "Active Agents Interval",
+        "description": "The agents active in one interval.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the interval, at 00:00:00 UTC. It is a Monday for `week` and the first day\nof the month for `month`, so it can be before `start`.\n",
+            "example": "2026-11-01T00:00:00Z"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last day of the interval, at 00:00:00 UTC. It equals `start_date` for `day`, and it can\nbe after `end` for `week` and `month`.\n",
+            "example": "2026-11-30T00:00:00Z"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct agents active in the interval, without the agents acting for test users."
+          },
+          "test_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct agents acting for test users that were active in the interval. Not part of `count`."
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "count",
+          "test_count"
+        ]
+      },
+      "PlatformAgentTopClient": {
+        "title": "Agent Top Client",
+        "description": "The distinct active agents of one client in the period and in the previous period.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "client",
+              "dynamic"
+            ],
+            "description": "`client` is one OAuth application, one Client ID Metadata Document client, or the agent\nof agent tasks. `dynamic` is all dynamically registered OAuth clients in a single row:\neach registration gets its own client ID and chooses its own name, so neither identifies\na client. Registrations with the same name acting for the same user are one agent, in\nthis row and in `active_agents`; a registration without a name is an agent of its own.\n"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The OAuth client ID, which is a URL for a Client ID Metadata Document client, or the\n`agent_id` of the agent tasks. Empty for `dynamic`.\n"
+          },
+          "client_name": {
+            "type": "string",
+            "description": "The latest non-empty display name of the client or agent within the range or the\nprevious period. Empty when it has none, and always empty for `dynamic`.\n"
+          },
+          "agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct agents of the client active in the period, without the agents acting for test users."
+          },
+          "test_agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct agents of the client acting for test users, active in the period. Not part of `agents`."
+          },
+          "previous_agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same count as `agents`, for the previous period."
+          },
+          "previous_test_agents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The same count as `test_agents`, for the previous period."
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The earliest day, at 00:00:00 UTC, on which the client had an active agent within the\nrange or the previous period. It is not the client's first day overall. When it is on or\nafter `period_start`, the client had no active agent earlier in the range or in the\nprevious period.\n",
+            "example": "2026-11-02T00:00:00Z"
+          }
+        },
+        "required": [
+          "kind",
+          "client_id",
+          "client_name",
+          "agents",
+          "test_agents",
+          "previous_agents",
+          "previous_test_agents",
+          "first_seen"
+        ]
+      },
+      "PlatformAgentTopClients": {
+        "title": "Agent Top Clients",
+        "description": "The clients with active agents in the period, which is the latest interval of the range, and\neach client's agents in the previous period, which is the interval before it. For `day` the\nperiod is the `end` day alone. The four period bounds are days at 00:00:00 UTC, and each\nperiod includes both its first and its last day. The period stops at `end`, so it can be\nshorter than the previous period. Counts are distinct agents, exact for small numbers and\napproximate for large ones. They need not add up to the latest `active_agents` entry, which\ncounts its whole interval and can be up to an hour behind.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the period: the first day of the interval that contains `end`, or `start`\nwhen `start` is later.\n",
+            "example": "2026-11-01T00:00:00Z"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last day of the period. It is the `end` day.",
+            "example": "2026-11-23T00:00:00Z"
+          },
+          "previous_period_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the previous period, the whole interval before the one that contains `end`.",
+            "example": "2026-10-01T00:00:00Z"
+          },
+          "previous_period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last day of the previous period.",
+            "example": "2026-10-31T00:00:00Z"
+          },
+          "total_clients": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of rows with at least one active agent in the period, agents acting for test\nusers included, counted before `data` is cut to 100 rows. The `dynamic` row counts as one.\n"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether `data` has fewer rows than `total_clients`."
+          },
+          "data": {
+            "type": "array",
+            "description": "One row per client, ordered by `agents` plus `test_agents`, largest first. At most 100 rows.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformAgentTopClient"
+            }
+          }
+        },
+        "required": [
+          "period_start",
+          "period_end",
+          "previous_period_start",
+          "previous_period_end",
+          "total_clients",
+          "truncated",
+          "data"
+        ]
+      },
+      "PlatformActivityGrowthInterval": {
+        "title": "Activity Growth Interval",
+        "description": "The counts of one interval. Each counted entity in an interval is new, retained or reactivated.\nThe churned fields count, as negative numbers, the entities that were new, retained or\nreactivated in the previous interval and are not active in this one. When the series counts test\nusers separately, the `test_` fields count the test users it has identified, or what acts for\nthem, and those are not part of the fields without the prefix. Otherwise every `test_` count is\n0 and every `test_` change is null. A `_change` field is the change of its count from the\nprevious interval, as a fraction of the previous count (0.5 is 50% more), and is null on the\nfirst row of `data` and when the previous count is 0.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the interval, at 00:00:00 UTC. It is a Monday for `week` and the first day of\nthe month for `month`, so the first row can start before `start`.\n",
+            "example": "2026-11-01T00:00:00Z"
+          },
+          "active": {
+            "type": "integer",
+            "description": "Active in the interval. It is the sum of `first_active`, `retained` and `reactivated`."
+          },
+          "active_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "first_active": {
+            "type": "integer",
+            "description": "New in the interval, which is the first interval they were active in."
+          },
+          "first_active_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "first_active_churned": {
+            "type": "integer",
+            "description": "Minus the number that were new in the previous interval and are not active in this one."
+          },
+          "retained": {
+            "type": "integer",
+            "description": "Active in the interval and in the previous one."
+          },
+          "retained_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "retained_churned": {
+            "type": "integer",
+            "description": "Minus the number that were retained in the previous interval and are not active in this one."
+          },
+          "reactivated": {
+            "type": "integer",
+            "description": "Active in the interval, not active in the previous one, and active in an earlier one."
+          },
+          "reactivated_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "reactivated_churned": {
+            "type": "integer",
+            "description": "Minus the number that were reactivated in the previous interval and are not active in this one."
+          },
+          "test_active": {
+            "type": "integer",
+            "description": "The same count as `active`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_active_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "test_first_active": {
+            "type": "integer",
+            "description": "The same count as `first_active`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_first_active_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "test_first_active_churned": {
+            "type": "integer",
+            "description": "The same count as `first_active_churned`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_retained": {
+            "type": "integer",
+            "description": "The same count as `retained`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_retained_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "test_retained_churned": {
+            "type": "integer",
+            "description": "The same count as `retained_churned`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_reactivated": {
+            "type": "integer",
+            "description": "The same count as `reactivated`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "test_reactivated_change": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "test_reactivated_churned": {
+            "type": "integer",
+            "description": "The same count as `reactivated_churned`, for the test users the series has identified, or 0 when the series has no test split."
+          },
+          "projected_active": {
+            "type": "integer",
+            "description": "An estimate of `active` for the whole interval. Present only on the row of the interval in\nprogress, and only when the analytics service can estimate it.\n"
+          }
+        },
+        "required": [
+          "start",
+          "active",
+          "active_change",
+          "first_active",
+          "first_active_change",
+          "first_active_churned",
+          "retained",
+          "retained_change",
+          "retained_churned",
+          "reactivated",
+          "reactivated_change",
+          "reactivated_churned",
+          "test_active",
+          "test_active_change",
+          "test_first_active",
+          "test_first_active_change",
+          "test_first_active_churned",
+          "test_retained",
+          "test_retained_change",
+          "test_retained_churned",
+          "test_reactivated",
+          "test_reactivated_change",
+          "test_reactivated_churned"
+        ]
+      },
+      "PlatformActivityMetric": {
+        "title": "Activity Metric",
+        "description": "The display label of one field of the growth rows.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The field of the growth rows that the label is for.",
+            "example": "first_active"
+          },
+          "name": {
+            "type": "string",
+            "description": "The field's display name.",
+            "example": "New"
+          },
+          "description": {
+            "type": "string",
+            "description": "The field's display description."
+          },
+          "trend_period": {
+            "type": "string",
+            "description": "The period a change is compared with, as display text."
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "PlatformActivityGrowth": {
+        "title": "Activity Growth",
+        "description": "Active, new, retained, reactivated and churned counts for each interval of the range, with\ndisplay labels for the fields.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "description": "One row per interval, oldest first, from the interval that contains `start` to the one that\ncontains `end`. An interval in which nothing was active or churned has zero counts and null\n`_change` fields. The rows of the current and the previous interval are recomputed every\nhour; older rows do not change.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityGrowthInterval"
+            }
+          },
+          "meta": {
+            "type": "array",
+            "description": "Display labels for the fields of the rows, one item per field. Fields with the `test_` prefix have none.",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityMetric"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ]
+      },
+      "PlatformActiveUsersInterval": {
+        "title": "Active Users Interval",
+        "description": "The users active in one interval of `growth`.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the interval, at 00:00:00 UTC, the same value as the `start` of the `growth`\nrow for the interval. It is a Monday for `week` and the first day of the month for\n`month`, so the first entry can start before the range's `start`.\n",
+            "example": "2026-11-01T00:00:00Z"
+          },
+          "active": {
+            "type": "integer",
+            "description": "Users active in the interval, as `active` in the `growth` of the `user_activity` route."
+          },
+          "test_active": {
+            "type": "integer",
+            "description": "Test users active in the interval, as `test_active` in the `growth` of the `user_activity` route."
+          }
+        },
+        "required": [
+          "start",
+          "active",
+          "test_active"
+        ]
+      },
+      "PlatformAgentActivityResponse": {
+        "title": "Instance Agent Activity",
+        "description": "Agent activity for an application instance over a date range. Agents acting for test users\n(users who signed in or signed up with an email address containing `+clerk_test` or the\nphone number `+15555550100`) are reported in `test_count`, `test_agents`,\n`previous_test_agents` and the `test_` fields of `growth`, and are not part of `count`,\n`agents`, `previous_agents` or the `growth` fields without the prefix. Test users are\nidentified as the `user_activity` route describes, and an agent's activity recorded before its\nuser was identified as a test user can count with other agents. `active_users` counts test\nusers as the `growth` of the `user_activity` route does.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "agent_activity"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the range (UTC), after the default is applied.",
+            "example": "2026-08-26"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the range (UTC), inclusive, after the default is applied.",
+            "example": "2026-11-23"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "The interval the range is divided into."
+          },
+          "active_agents": {
+            "type": "array",
+            "description": "Active agents per interval, oldest first, ending with the interval that contains `end`.\nThe first entry is the interval that contains `start`; when the instance's first agent\nactivity is inside the range, it is the interval of that activity instead. An interval\nthat `start` or `end` falls inside is counted whole. An agent active in several\nintervals is counted in each of them. The counts of the current and the previous\ninterval are recomputed every hour.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActiveAgentsInterval"
+            }
+          },
+          "top_clients": {
+            "$ref": "#/components/schemas/PlatformAgentTopClients"
+          },
+          "growth": {
+            "$ref": "#/components/schemas/PlatformActivityGrowth"
+          },
+          "active_users": {
+            "type": "array",
+            "description": "The active users of each interval of `growth`, one entry per row of `growth.data`, in the\nsame order and with the same `start`. They are counted as the `growth` of the\n`user_activity` route counts them.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActiveUsersInterval"
+            }
+          }
+        },
+        "required": [
+          "object",
+          "start",
+          "end",
+          "interval",
+          "active_agents",
+          "top_clients",
+          "growth",
+          "active_users"
+        ]
+      },
+      "PlatformActivityCountInterval": {
+        "title": "Activity Count Interval",
+        "description": "A count for one interval.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First day of the interval, at 00:00:00 UTC. It is a Monday for `week` and the first day of\nthe month for `month`, so it can be before `start`.\n",
+            "example": "2026-11-01T00:00:00Z"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last day of the interval, at 00:00:00 UTC. It equals `start_date` for `day`, and it can be\nafter `end` for `week` and `month`.\n",
+            "example": "2026-11-30T00:00:00Z"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The count for the interval. When the series counts test users separately, the test users it has identified are in `test_count` instead."
+          },
+          "test_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The count for the test users the series has identified, when it counts test users separately, and 0 otherwise. Not part of `count`."
+          },
+          "projected_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "An estimate of `count` for the whole interval. Present only on the interval in progress, and\nonly when the analytics service can estimate it.\n"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "count",
+          "test_count"
+        ]
+      },
+      "PlatformUserActivityResponse": {
+        "title": "Instance User Activity",
+        "description": "User activity for an application instance over a date range. Test users are users who signed in\nor signed up with an email address containing `+clerk_test` or the phone number `+15555550100`,\nand the fields with the `test_` prefix count them apart from other users. The analytics service\nidentifies a test user from a sign-in or sign-up it records for them, and it began doing so in\n2026. `signups` and `signins` apply the current identification to every interval, so only a test\nuser not yet identified is in their fields without the prefix. `growth` keeps each past interval\nas it was last computed, so a test user is also in its fields without the prefix for every\ninterval last computed before they were identified.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "user_activity"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the range (UTC), after the default is applied.",
+            "example": "2026-08-26"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the range (UTC), inclusive, after the default is applied.",
+            "example": "2026-11-23"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "The interval the range is divided into."
+          },
+          "growth": {
+            "$ref": "#/components/schemas/PlatformActivityGrowth"
+          },
+          "signups": {
+            "type": "array",
+            "description": "Distinct users who completed a sign-up in each interval, oldest first, ending with the\ninterval that contains `end`. The first and the last entry count only the days inside the\nrange. The first entry is the interval that contains `start`, or the interval of the\ninstance's first sign-up when that is later, so the array can be shorter than `growth.data`,\nand it is empty when that sign-up is in an interval after the one that contains `end`.\nCounts are exact for small numbers and approximate for large ones.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityCountInterval"
+            }
+          },
+          "signins": {
+            "type": "array",
+            "description": "Distinct users who completed a sign-in in each interval, with the same rules as `signups`,\nwhere the instance's first sign-in takes the place of its first sign-up.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityCountInterval"
+            }
+          },
+          "cumulative_signups": {
+            "type": "array",
+            "description": "The cumulative number of sign-ups the analytics service has recorded for the instance,\nthrough the end of each interval. Each `count` includes the recorded sign-ups before the\nrange, not only those in it. The entries cover the same intervals as `signups`, and\nintervals before and after them are left out. The last entry counts sign-ups through the\nend of the interval that contains `end`, which can be after `end`. While that interval is\nin progress, it counts the sign-ups recorded so far, so when `end` is today its `count` is\nthe current recorded total. `test_count` counts, in the same cumulative way, the sign-ups\nthat used an email address containing `+clerk_test` or the phone number `+15555550100`,\nwhich are not in `count`. Each sign-up is classified by its own email address or phone\nnumber, and sign-ups recorded before the analytics service began identifying test users,\nin 2026, can be in `count`. Counts are exact.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityCountInterval"
+            }
+          }
+        },
+        "required": [
+          "object",
+          "start",
+          "end",
+          "interval",
+          "growth",
+          "signups",
+          "signins",
+          "cumulative_signups"
+        ]
+      },
+      "PlatformOrganizationActivityResponse": {
+        "title": "Instance Organization Activity",
+        "description": "Organization activity for an application instance over a date range. Organization series do not\ncount test users separately, so every `test_` count is 0 and every `test_` change is null.\n",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": [
+              "organization_activity"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "First day of the range (UTC), after the default is applied.",
+            "example": "2026-08-26"
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Last day of the range (UTC), inclusive, after the default is applied.",
+            "example": "2026-11-23"
+          },
+          "interval": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "description": "The interval the range is divided into."
+          },
+          "growth": {
+            "$ref": "#/components/schemas/PlatformActivityGrowth"
+          },
+          "signups": {
+            "type": "array",
+            "description": "Organizations created in each interval, oldest first, ending with the interval that contains\n`end`. Each entry counts its whole interval, so the first entry also counts the\norganizations created in its interval before `start`, and the last entry those created in\nits interval after `end`. The first entry is the interval that contains `start`, or the\ninterval of the instance's first organization when that is later, so the array can be\nshorter than `growth.data`, and it is empty when that organization was created in an\ninterval after the one that contains `end`. Counts are exact for small numbers and\napproximate for large ones.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityCountInterval"
+            }
+          },
+          "cumulative_signups": {
+            "type": "array",
+            "description": "The cumulative number of organization creations the analytics service has recorded for\nthe instance, through the end of each interval. Each `count` includes the recorded\ncreations before the range, not only those in it. The entries cover the same intervals as\n`signups`, and intervals before and after them are left out. The last entry counts\ncreations through the end of the interval that contains `end`, which can be after `end`.\nWhile that interval is in progress, it counts the creations recorded so far, so when `end`\nis today its `count` is the current recorded total. `test_count` is always 0. Counts are\nexact.\n",
+            "items": {
+              "$ref": "#/components/schemas/PlatformActivityCountInterval"
+            }
+          }
+        },
+        "required": [
+          "object",
+          "start",
+          "end",
+          "interval",
+          "growth",
+          "signups",
+          "cumulative_signups"
+        ]
+      },
       "Organization": {
         "type": "object",
         "properties": {
@@ -9761,7 +10664,7 @@
               },
               "remaining_count_at_least": {
                 "type": "integer",
-                "description": "A lower bound on the number of users from the start of this page onward, this page included. Present when `remaining_count` was a number and the count stopped at it."
+                "description": "A lower bound on the number of users from the start of this page onward, this page included. Present when `remaining_count` was a number and the count stopped at it or before it."
               }
             },
             "required": [
@@ -10392,6 +11295,10 @@
           "client_id_metadata_documents_block_implicitly_allowed_clients": {
             "type": "boolean",
             "description": "When true, recorded implicitly allowed CIMD clients are rejected on future client lookups."
+          },
+          "federated_sign_in_provider": {
+            "type": "string",
+            "description": "Key of the custom OAuth provider that `/oauth/authorize` signs users in with when they have no session, without a Clerk sign-in page. Omitted when federated sign-in is off. Set it with this endpoint's update operation or the `federated_sign_in` key of the instance config."
           }
         },
         "required": [
@@ -10494,6 +11401,11 @@
             "type": "boolean",
             "nullable": true,
             "description": "When true, recorded implicitly allowed CIMD clients are rejected on future client lookups. Requires only pre-registered clients to be allowed."
+          },
+          "federated_sign_in_provider": {
+            "type": "string",
+            "nullable": true,
+            "description": "Key of the custom OAuth provider (`oauth_custom_<slug>`) that `/oauth/authorize` signs users in with when they have no session, without a Clerk sign-in page. The provider must be enabled, allow sign-in, and use its own credentials. Requires the new OAuth provider. Null or an empty string turns federated sign-in off."
           }
         }
       },
@@ -10881,6 +11793,7 @@
         "Redirect URLs",
         "Native Applications",
         "OAuth",
+        "Emails",
         "Config"
       ]
     }
